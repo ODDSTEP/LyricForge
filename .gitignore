@@ -6,17 +6,15 @@ app/build/
 *.iml
 .idea/
 
-# 本机 SDK 路径（含个人电脑路径，严禁提交）
+# 本机配置
 local.properties
-
-# 内部工程笔记（不对外展示）
 AGENTS.md
 
-# 第三方大体积原生库（56MB，由 scripts/fetch-deps.sh 从官方 Release 拉取，不提交进仓库）
+# 构建依赖的原生库（由 scripts/fetch-deps.sh 下载）
 app/libs/*.aar
 app/libs/*.jar
 
-# 签名文件与日志（严禁提交）
+# 签名与日志
 *.jks
 *.keystore
 *.log

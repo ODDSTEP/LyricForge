@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# 拉取构建所需的第三方原生库（不纳入仓库，避免仓库里塞 56MB 二进制）
+# 下载构建依赖的原生库 sherpa-onnx Android AAR
 # 用法：sh scripts/fetch-deps.sh
 set -eu
 

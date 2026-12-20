@@ -21,8 +21,6 @@ android {
     }
 
     signingConfigs {
-        // 出包用 debug keystore 临时签名，保证 APK 可安装；
-        // 正式发布须换自备 JKS（见 AGENTS.md 打包纪律）。
         getByName("debug") {
             storeFile = file(System.getProperty("user.home") + "/.android/debug.keystore")
             storePassword = "android"
