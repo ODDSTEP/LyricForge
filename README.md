@@ -59,6 +59,13 @@ sh scripts/fetch-deps.sh
 
 Windows 下把 `./gradlew` 换成 `gradlew.bat`。
 
+## 开发数据
+
+开发过程统计（代码行数、版本迭代、提交记录、历史快照等）公开在独立仓库：
+
+- 数据仓库：[ODDSTEP/LyricForge-dev-stats](https://github.com/ODDSTEP/LyricForge-dev-stats)
+- 在线数据页：[oddstep.github.io/LyricForge-dev-stats](https://oddstep.github.io/LyricForge-dev-stats/)
+
 ## 致谢与借鉴
 
 本项目基于以下开源项目，特此致谢：

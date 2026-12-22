@@ -10,6 +10,7 @@ data class Song(
     val title: String,
     val artist: String,
     val album: String,
+    val format: String,
     val path: String,
     val durationMs: Long,
     val uri: Uri,
@@ -43,11 +44,18 @@ object SongRepository {
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idCol)
                 val path = cursor.getString(dataCol) ?: continue
+                val meta = SongMeta.normalize(
+                    titleRaw = cursor.getString(titleCol),
+                    artistRaw = cursor.getString(artistCol),
+                    albumRaw = cursor.getString(albumCol),
+                    path = path,
+                )
                 result += Song(
                     id = id,
-                    title = cursor.getString(titleCol) ?: "未知",
-                    artist = cursor.getString(artistCol) ?: "未知",
-                    album = cursor.getString(albumCol) ?: "未知",
+                    title = meta.title,
+                    artist = meta.artist,
+                    album = meta.album,
+                    format = meta.format,
                     path = path,
                     durationMs = cursor.getLong(durCol),
                     uri = Uri.withAppendedPath(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id.toString()),

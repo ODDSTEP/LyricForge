@@ -11,8 +11,8 @@ android {
         applicationId = "com.lyricforge.app"
         minSdk = 27
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.4.1"
+        versionCode = 15
+        versionName = "0.5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             // 只保留真机架构（arm64-v8a / armeabi-v7a），裁掉模拟器用的 x86/x86_64，减小 APK 体积

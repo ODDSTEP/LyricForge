@@ -9,15 +9,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
+import com.lyricforge.app.ui.components.LocalLfHint
 import com.lyricforge.app.ui.theme.LocalLfPalette
 import kotlin.math.abs
 
 /**
  * 波形自绘：真实 PCM 包络 + 播放头定位 + 当前循环区间高亮。
- * 点波形 = 定位并退出循环。
+ * 点波形 = 定位并退出循环；长按 = 弹出说明。
  */
 @Composable
 fun WaveformView(
@@ -28,23 +30,34 @@ fun WaveformView(
     modifier: Modifier = Modifier,
     loopStartMs: Long? = null,
     loopEndMs: Long? = null,
+    hint: String? = null,
 ) {
     val pal = LocalLfPalette.current
     val bgColor = pal.surfaceSoft
     val barColor = pal.waveformBar
     val accent = pal.accentRed
+    val hintState = LocalLfHint.current
+    val haptic = LocalHapticFeedback.current
 
     Canvas(
         modifier = modifier
             .fillMaxWidth()
             .height(64.dp)
-            .pointerInput(durationMs) {
-                detectTapGestures { offset ->
-                    if (durationMs > 0) {
-                        val ratio = (offset.x / size.width).coerceIn(0f, 1f)
-                        onSeek((ratio * durationMs).toLong())
-                    }
-                }
+            .pointerInput(durationMs, hint) {
+                detectTapGestures(
+                    onTap = { offset ->
+                        if (durationMs > 0) {
+                            val ratio = (offset.x / size.width).coerceIn(0f, 1f)
+                            onSeek((ratio * durationMs).toLong())
+                        }
+                    },
+                    onLongPress = {
+                        if (hint != null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            hintState?.show(hint)
+                        }
+                    },
+                )
             }
     ) {
         val w = size.width

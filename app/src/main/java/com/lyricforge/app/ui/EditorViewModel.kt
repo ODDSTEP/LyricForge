@@ -133,10 +133,13 @@ class EditorViewModel : ViewModel() {
         val lines = (doc?.lines ?: emptyList()).toMutableList()
         val cur = lines.getOrNull(lineIndex)
         val next = lines.getOrNull(lineIndex + 1)
+        val curEnd = cur?.endMs
+        val curStart = cur?.startMs
+        val nextStart = next?.startMs
         val start = when {
-            cur?.endMs != null -> cur.endMs!!
-            cur?.startMs != null && next?.startMs != null -> (cur.startMs!! + next.startMs!!) / 2
-            cur?.startMs != null -> cur.startMs!! + 1000
+            curEnd != null -> curEnd
+            curStart != null && nextStart != null -> (curStart + nextStart) / 2
+            curStart != null -> curStart + 1000
             else -> 0L
         }
         lines.add(lineIndex + 1, LyricLine(text = "", startMs = start, endMs = start + 2000))
