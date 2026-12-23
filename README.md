@@ -1,5 +1,7 @@
 # 歌词工坊 · LyricForge
 
+<p align="center"><img src="docs/icon.png" width="160" alt="歌词工坊 LyricForge 图标"></p>
+
 给本地歌曲手工制作逐句歌词、并把歌词嵌入歌曲文件的 Android 工具。
 
 **不做语音识别。** 它只做四件事：
