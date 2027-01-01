@@ -11,8 +11,8 @@ android {
         applicationId = "com.lyricforge.app"
         minSdk = 27
         targetSdk = 36
-        versionCode = 15
-        versionName = "0.5.0"
+        versionCode = 16
+        versionName = "0.5.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             // 只保留真机架构（arm64-v8a / armeabi-v7a），裁掉模拟器用的 x86/x86_64，减小 APK 体积
@@ -44,6 +44,11 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    testOptions {
+        // JVM 单测里 android.util.Log 等框架方法返回默认值而不是抛异常（TagWriter 日志路径可测）
+        unitTests { isReturnDefaultValues = true }
     }
 
     // VAD 模型不再二次压缩

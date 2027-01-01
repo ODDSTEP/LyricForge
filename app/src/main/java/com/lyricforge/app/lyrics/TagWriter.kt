@@ -39,18 +39,56 @@ object TagWriter {
      * @param path 音频文件真实路径
      * @param doc 校对后的歌词文档
      * @param writeSylt 是否同时写 SYLT 逐音节帧（仅 ID3v2 容器有效，MP4/FLAC 无此帧）
+     * @param createBackup 写回前备份原文件的工厂（传 null 则不备份）。备份创建失败时
+     *   中止写回；写回成功自动删除副本，失败或中断时保留并在消息里给出副本位置，
+     *   用户可在文件管理器用副本恢复原文件。
      */
-    fun embed(path: String, doc: LyricDocument, writeSylt: Boolean = true): EmbedResult {
-        return try {
-            val file = File(path)
-            if (!file.exists()) return EmbedResult(false, "文件不存在: $path")
-            if (!isSupported(file.name)) {
-                return EmbedResult(false, "容器不支持写回标签: ${file.name.substringAfterLast('.')}")
-            }
+    fun embed(
+        path: String,
+        doc: LyricDocument,
+        writeSylt: Boolean = true,
+        createBackup: ((File) -> EmbedBackup.Ref?)? = null,
+    ): EmbedResult {
+        val file = File(path)
+        if (!file.exists()) return EmbedResult(false, "文件不存在: $path")
+        if (!isSupported(file.name)) {
+            return EmbedResult(false, "容器不支持写回标签: ${file.name.substringAfterLast('.')}")
+        }
 
+        var backup: EmbedBackup.Ref? = null
+        if (createBackup != null) {
+            backup = createBackup(file) ?: return EmbedResult(
+                false,
+                "原文件备份失败，已取消写回。可在设置页关闭「嵌入前备份」后重试",
+            )
+        }
+
+        return try {
+            val result = embedTag(file, doc, writeSylt)
+            if (!result.ok) {
+                return EmbedResult(false, result.message + backupKeepHint(backup))
+            }
+            backup?.delete()
+            result
+        } catch (e: Throwable) {
+            Log.w(TAG, "嵌入失败: ${e.message}")
+            EmbedResult(false, "嵌入失败: ${e.message ?: "未知错误"}" + backupKeepHint(backup))
+        }
+    }
+
+    /** 写回失败/异常时提示副本位置（副本保留，供恢复）。 */
+    private fun backupKeepHint(backup: EmbedBackup.Ref?): String =
+        backup?.let { "。写回未生效，原文件已备份到 ${it.locationHint}，可用文件管理器恢复" } ?: ""
+
+    /** 原有的标签写入实现（v0.5.0 口径不动），供 embed 编制备份生命周期。 */
+    private fun embedTag(file: File, doc: LyricDocument, writeSylt: Boolean): EmbedResult {
+        return try {
             val audioFile = AudioFileIO.read(file)
             var tag = audioFile.tag
-            if (tag == null) tag = audioFile.getTagOrCreateDefault()
+            // 注意：必须用 tagOrCreateAndSetDefault。getTagOrCreateDefault 只创建对象不挂回文件，
+            // 对原本无标签的歌曲 commit 会静默跳过（JVM 实测：41700 字节文件前后零变化），
+            // 这正是 v0.5.0「嵌入成功但其它播放器读不到」的根因。
+            if (tag == null) tag = audioFile.tagOrCreateAndSetDefault
             if (tag == null) return EmbedResult(false, "无法创建标签")
 
             // 1) USLT：标准 LRC + 增强逐字，作为跨播放器主通道

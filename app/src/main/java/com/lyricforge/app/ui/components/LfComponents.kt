@@ -1,12 +1,19 @@
 package com.lyricforge.app.ui.components
 
 import android.graphics.Rect
+import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -27,23 +34,32 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -52,12 +68,24 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -65,6 +93,11 @@ import androidx.core.content.ContextCompat
 import com.lyricforge.app.R
 import com.lyricforge.app.ui.theme.LocalLfPalette
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
 
 /**
  * 尺寸全部取自锤子音乐 SmartisanMusic-Revived：
@@ -632,3 +665,260 @@ fun LfCardRow(
         content = content,
     )
 }
+
+// ============================================================================
+// 开关（LfSwitch）：位图、尺寸、拖拽与回落动画逐项取自 SmartisanMusic-Revived
+// 的 SmartisanSwitch（SwitchEx：198×144 mask + 286×144 滑块位图，按 /3 dp 渲染），
+// 仅去掉多主题色相替换逻辑（LyricForge 单主题，直接用原版位图），不发明样式。
+// ============================================================================
+
+/** 开关与其所在设置行共享的状态：一次手势只产生一次回调。 */
+@Stable
+class LfSwitchState internal constructor(
+    checked: Boolean,
+    private val scope: kotlinx.coroutines.CoroutineScope,
+    private val currentChecked: () -> Boolean,
+    private val currentEnabled: () -> Boolean,
+    private val onCheckedChange: (Boolean) -> Unit,
+    private val haptic: () -> Unit,
+) {
+    var position by mutableFloatStateOf(if (checked) 1f else 0f)
+        private set
+
+    var shadowAlpha by mutableFloatStateOf(0f)
+        private set
+
+    var pressed by mutableStateOf(false)
+        private set
+
+    private var settling = false
+    private var disposed = false
+    private var pendingTarget: Boolean? = null
+    private var generation = 0
+    private var animationJob: kotlinx.coroutines.Job? = null
+    private var callbackJob: kotlinx.coroutines.Job? = null
+    private var shadowJob: kotlinx.coroutines.Job? = null
+
+    fun begin(): Boolean {
+        if (disposed || settling || !currentEnabled()) return false
+        shadowJob?.cancel()
+        shadowAlpha = 1f
+        pressed = true
+        return true
+    }
+
+    fun dragTo(fraction: Float) {
+        position = fraction.coerceIn(0f, 1f)
+    }
+
+    fun toggle() {
+        if (!disposed && currentEnabled()) {
+            finish(!(pendingTarget ?: currentChecked()), fadeShadow = false)
+        }
+    }
+
+    fun finish(target: Boolean, fadeShadow: Boolean = true) {
+        pressed = false
+        if (disposed || !currentEnabled()) return
+        if (fadeShadow) {
+            shadowJob?.cancel()
+            shadowAlpha = 1f
+            shadowJob = scope.launch {
+                Animatable(1f).animateTo(0f, tween(200, easing = LfSwitchShadowEasing)) {
+                    shadowAlpha = value
+                }
+            }
+        }
+        val currentGeneration = ++generation
+        pendingTarget = target
+        animationJob?.cancel()
+        val targetPosition = if (target) 1f else 0f
+        val duration = lfSwitchSettleMillis(position, targetPosition)
+        settling = true
+        animationJob = scope.launch {
+            try {
+                Animatable(position).animateTo(
+                    targetPosition,
+                    tween(duration, easing = LinearEasing),
+                ) {
+                    position = value
+                }
+            } finally {
+                if (generation == currentGeneration) {
+                    settling = false
+                    if (pendingTarget == null) synchronize(currentChecked())
+                }
+            }
+        }
+        callbackJob?.cancel()
+        callbackJob = scope.launch {
+            try {
+                delay(20)
+                if (target != currentChecked()) {
+                    onCheckedChange(target)
+                    haptic()
+                }
+                // 允许属主先把新值发布出来，再结束临时视觉状态
+                withFrameNanos {}
+            } finally {
+                if (generation == currentGeneration) {
+                    pendingTarget = null
+                    synchronize(currentChecked())
+                }
+            }
+        }
+    }
+
+    fun synchronize(checked: Boolean) {
+        if (!pressed && !settling && pendingTarget == null) position = if (checked) 1f else 0f
+    }
+
+    fun dispose() {
+        generation++
+        disposed = true
+        animationJob?.cancel()
+        callbackJob?.cancel()
+        shadowJob?.cancel()
+    }
+}
+
+@Composable
+fun rememberLfSwitchState(
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+): LfSwitchState {
+    val scope = rememberCoroutineScope()
+    val latestChecked = rememberUpdatedState(checked)
+    val latestEnabled = rememberUpdatedState(enabled)
+    val callback = rememberUpdatedState(onCheckedChange)
+    val host = LocalView.current
+    val state = remember(scope, host) {
+        LfSwitchState(
+            checked,
+            scope,
+            { latestChecked.value },
+            { latestEnabled.value },
+            { callback.value(it) },
+            { host.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY) },
+        )
+    }
+    LaunchedEffect(checked) { state.synchronize(checked) }
+    DisposableEffect(state) { onDispose { state.dispose() } }
+    return state
+}
+
+/**
+ * 原版 SwitchEx 开关：66×52dp 画布，198×144 mask / 286×144 滑块位图按 /3 渲染；
+ * 开启后右侧「蓝色小圆点」画在 switch_ex_bottom 位图里，日/夜由资源限定符切换。
+ */
+@Composable
+fun LfSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    state: LfSwitchState = rememberLfSwitchState(checked, enabled, onCheckedChange),
+) {
+    val bottom = ImageBitmap.imageResource(R.drawable.switch_ex_bottom)
+    val mask = ImageBitmap.imageResource(R.drawable.switch_ex_mask)
+    val frame = ImageBitmap.imageResource(R.drawable.switch_ex_frame)
+    val framePressed = ImageBitmap.imageResource(R.drawable.switch_ex_frame_pressed)
+    val button = ImageBitmap.imageResource(R.drawable.switch_ex_unpressed)
+    val buttonPressed = ImageBitmap.imageResource(R.drawable.switch_ex_pressed)
+    val currentChecked by rememberUpdatedState(checked)
+    Canvas(
+        modifier
+            .size(66.dp, 52.dp)
+            .clipToBounds()
+            .semantics {
+                role = Role.Switch
+                toggleableState = ToggleableState(checked)
+                if (!enabled) disabled()
+                onClick {
+                    if (enabled) state.toggle()
+                    enabled
+                }
+            }
+            .pointerInput(enabled, state) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    if (!state.begin()) return@awaitEachGesture
+                    val initial = if (currentChecked) 1f else 0f
+                    var last = down
+                    try {
+                        do {
+                            val event = awaitPointerEvent()
+                            last = event.changes.firstOrNull { it.id == down.id } ?: break
+                            state.dragTo(
+                                initial + (last.position.x - down.position.x) / (88f / 3f).dp.toPx()
+                            )
+                            last.consume()
+                        } while (last.pressed)
+                    } finally {
+                        // SwitchEx 把 ACTION_CANCEL 视作抬起，包括跨过阈值的情况
+                        state.finish(
+                            lfSwitchTarget(
+                                currentChecked,
+                                state.position,
+                                last.position - down.position,
+                                last.uptimeMillis - down.uptimeMillis,
+                                viewConfiguration.touchSlop,
+                            )
+                        )
+                    }
+                }
+            }
+    ) {
+        val h = 48.dp.toPx().roundToInt()
+        val w = 66.dp.toPx().roundToInt()
+        val slideWidth = (286f / 3f).dp.toPx().roundToInt()
+        val y = 2.dp.toPx().roundToInt()
+        val shift = (-(88f / 3f).dp.toPx() * (1f - state.position)).roundToInt()
+        val alpha = if (enabled) 1f else 191f / 255f
+        drawIntoCanvas {
+            it.saveLayer(androidx.compose.ui.geometry.Rect(Offset.Zero, size), Paint().apply { this.alpha = alpha })
+        }
+        drawImage(mask, dstOffset = IntOffset(0, y), dstSize = IntSize(w, h), alpha = alpha)
+        drawImage(
+            bottom,
+            dstOffset = IntOffset(shift, y),
+            dstSize = IntSize(slideWidth, h),
+            alpha = alpha,
+            blendMode = BlendMode.SrcIn,
+        )
+        drawImage(frame, dstOffset = IntOffset(0, y), dstSize = IntSize(w, h), alpha = alpha)
+        if (state.shadowAlpha > 0f)
+            drawImage(
+                framePressed,
+                dstOffset = IntOffset(0, y),
+                dstSize = IntSize(w, h),
+                alpha = state.shadowAlpha,
+            )
+        drawImage(
+            if (state.shadowAlpha == 1f) buttonPressed else button,
+            dstOffset = IntOffset(shift, y),
+            dstSize = IntSize(slideWidth, h),
+            alpha = alpha,
+        )
+        drawIntoCanvas { it.restore() }
+    }
+}
+
+internal fun lfSwitchTarget(
+    checked: Boolean,
+    position: Float,
+    delta: Offset,
+    elapsedMillis: Long,
+    touchSlop: Float,
+): Boolean =
+    if (abs(delta.x) >= touchSlop || abs(delta.y) >= touchSlop || elapsedMillis >= 300L)
+        position > .5f
+    else !checked
+
+internal fun lfSwitchSettleMillis(position: Float, target: Float): Int =
+    (abs(target - position) * (88f / 3f) / 350f * 1000f).roundToInt()
+
+private val LfSwitchShadowEasing = Easing { ((cos((it + 1) * PI) / 2.0) + .5).toFloat() }

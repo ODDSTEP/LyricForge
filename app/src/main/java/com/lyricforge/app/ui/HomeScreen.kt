@@ -68,6 +68,7 @@ import com.lyricforge.app.ui.theme.LocalLfPalette
 @Composable
 fun HomeScreen(
     onOpenEditor: (Song, LyricDocument?, LyricSource) -> Unit,
+    onOpenSettings: () -> Unit = {},
     onExportLog: () -> Unit = {},
 ) {
     val pal = LocalLfPalette.current
@@ -91,8 +92,11 @@ fun HomeScreen(
 
     LfScaffold(
         title = "歌词工坊",
-        actions = listOf("日志" to onExportLog),
-        actionHints = mapOf("日志" to "导出运行日志。遇到问题时把日志发给开发者，方便定位"),
+        actions = listOf("设置" to onOpenSettings, "日志" to onExportLog),
+        actionHints = mapOf(
+            "设置" to "嵌入写回等全局开关，例如写回前是否自动备份原文件",
+            "日志" to "导出运行日志。遇到问题时把日志发给开发者，方便定位",
+        ),
     ) {
         if (!hasPermission) {
             Column(

@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -38,16 +39,23 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.lyricforge.app.data.AppSettings
+import com.lyricforge.app.lyrics.EmbedBackup
 import com.lyricforge.app.lyrics.TagWriter
 import com.lyricforge.app.recognition.ModelManager
 import com.lyricforge.app.ui.EditorScreen
 import com.lyricforge.app.ui.EditorViewModel
 import com.lyricforge.app.ui.HomeScreen
 import com.lyricforge.app.ui.PlayerController
+import com.lyricforge.app.ui.SettingsScreen
 import com.lyricforge.app.ui.components.LfHintState
 import com.lyricforge.app.ui.components.LocalLfHint
 import com.lyricforge.app.ui.theme.LfTheme
 import com.lyricforge.app.util.AppLogger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -123,6 +131,7 @@ private fun CrashReportScreen(report: String, onContinue: () -> Unit) {
 @Composable
 fun AppNav() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     AppLogger.phase(context, "AppNav-开始")
     val nav = rememberNavController()
     val vm: EditorViewModel = viewModel()
@@ -144,8 +153,12 @@ fun AppNav() {
                         player.load(song.path)
                         nav.navigate("editor")
                     },
+                    onOpenSettings = { nav.navigate("settings") },
                     onExportLog = { shareLog(context) },
                 )
+            }
+            composable("settings") {
+                SettingsScreen(onBack = { nav.popBackStack() })
             }
             composable("editor") {
                 EditorScreen(
@@ -155,10 +168,21 @@ fun AppNav() {
                     onEmbed = {
                         val s = vm.state.value
                         if (s.song != null && s.doc != null) {
-                            AppLogger.i("Embed", "嵌入开始: ${s.song.path}")
-                            val r = TagWriter.embed(s.song.path, s.doc, writeSylt = true)
-                            AppLogger.i("Embed", "嵌入结果: ok=${r.ok} msg=${r.message}")
-                            vm.setStatus(r.message)
+                            val song = s.song
+                            val doc = s.doc
+                            AppLogger.i("Embed", "嵌入开始: ${song.path}")
+                            scope.launch {
+                                // 备份 + 写大文件都在 IO 线程，主线程只收结果
+                                val r = withContext(Dispatchers.IO) {
+                                    val createBackup: ((File) -> EmbedBackup.Ref?)? =
+                                        if (AppSettings.backupBeforeEmbed(context)) {
+                                            { src -> EmbedBackup.create(context, src) }
+                                        } else null
+                                    TagWriter.embed(song.path, doc, writeSylt = true, createBackup = createBackup)
+                                }
+                                AppLogger.i("Embed", "嵌入结果: ok=${r.ok} msg=${r.message}")
+                                vm.setStatus(r.message)
+                            }
                         }
                     },
                     onExportLog = { shareLog(context) },
